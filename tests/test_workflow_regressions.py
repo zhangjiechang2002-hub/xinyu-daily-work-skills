@@ -71,6 +71,30 @@ class WorkflowRegressions(unittest.TestCase):
         self.assertFalse(result[1])
         self.assertTrue(any(i['type']=='platform_mismatch' for i in result[2]))
 
+    def test_mixed_export_keeps_unlabeled_campaign_and_maps_metrics(self):
+        raw=[self.raw(),self.raw(Campaign='dianru2_and_th_aeo_test1112',Ad='11月5日-5.mp4',消耗='44.24',**{'付费累计人数':'4','D3-ROI':'0.28','D14-ROI':'0.73','总付费人数成本':'11.06'})]
+        with patch.object(sync,'load_export',return_value=raw):
+            result=runner.build_rows(sync,{'platform':'GP','files':[{'path':'unused'}]},self.headers,False)
+        self.assertEqual((result[0],len(result[1]),result[4]),(2,2,0))
+        other=next(r for r in result[1] if 'dianru2' in r['广告系列'])
+        self.assertEqual((other['渠道'],other['模式'],other['素材类型']),('', 'AEO','视频'))
+        self.assertEqual(other['素材方向'],'dianru2')
+        self.assertTrue(any(i.get('field')=='渠道' for i in result[2]))
+        self.assertFalse(any(i.get('field')=='素材方向' for i in result[2]))
+        self.assertEqual((other['总付费人数'],other['总付费人数成本']),(4,11.06))
+        self.assertEqual((other['3日ROI'],other['14日ROI']),(.28,.73))
+
+    def test_classic_analysis_uses_total_payers_and_visual_units(self):
+        rows=[{'Ad':'视频1(真人_互动_美女互动01).mp4','素材方向':'互动','cost':100,'首充':10,
+               '3日ROI':.3,'7日ROI':.5,'30日ROI':.75,'总付费人数':5,'安装':50,'首日ROI':.1}]
+        profile={'quality':{'GP':self.rules}}
+        analysis=runner.build_analysis(sync,rows,'GP',profile)
+        self.assertEqual((analysis[0]['payer_cost'],analysis[0]['payers']),(20,5))
+        output=runner.make_analysis_output('W48 GP',analysis)
+        self.assertEqual(output[4][7],'单次付费人数费用')
+        self.assertTrue(any(row and row[0]=='可视化图表区' for row in output))
+        self.assertTrue(any(row and row[0]=='ROI 趋势折线图 Top10' for row in output))
+
     def test_quality_strict_boundaries_and_priority(self):
         self.assertIsNone(profiles.code_color({'首日ROI':.09,'3日ROI':.28},self.rules))
         self.assertEqual(profiles.code_color({'首日ROI':.091,'后续ROI':2},self.rules),'green')
