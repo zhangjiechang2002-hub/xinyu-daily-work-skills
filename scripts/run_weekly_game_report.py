@@ -33,7 +33,7 @@ AILIN2_DATA_ROI_THRESHOLDS = {
 AILIN2_CODE_CPI_THRESHOLDS = {"GP": 3, "IOS": 10}
 AILIN2_PAYER_COST_THRESHOLDS = {"GP": 30, "IOS": 60}
 AILIN2_CODE_LATE_BLUE = "#9fc5e8"
-PAYER_COST_HEADERS = ("单次付费人数费用", "总付费人数成本")
+PAYER_COST_HEADERS = ("总付费人数成本", "单次付费人数费用")
 SHENYU_TURKEY_D0_ROI_THRESHOLDS = {"GP": 0.07, "IOS": 0.07}
 SHENYU_TURKEY_D3_ROI_THRESHOLDS = {"GP": 0.17, "IOS": 0.17}
 SHENYU_TURKEY_D7_ROI_THRESHOLDS = {"GP": 0.35, "IOS": 0.35}
@@ -693,7 +693,7 @@ def build_analysis(sync, rows: list[dict[str, Any]], platform: str, profile: dic
     for material, group_rows in groups.items():
         cost = sum(as_num(row.get("cost")) or 0 for row in group_rows)
         revenue = sum(as_num(row.get("累计收入")) or 0 for row in group_rows)
-        payers = sum(as_num(row.get("付费人数")) or 0 for row in group_rows)
+        payers = sum(row_first_number(row, ("总付费人数", "付费人数")) or 0 for row in group_rows)
         installs = sum(as_num(row.get("安装")) or 0 for row in group_rows)
         item = {
             "material": material,
@@ -1453,6 +1453,13 @@ def write_sheet(sync, headers, spreadsheet_token: str, config: dict[str, Any], s
         bool(config.get("infer_channel_from_ad")),
     )
     if profile:
+        unknown_label = profile.get("unknown_channel_label")
+        if unknown_label:
+            if unknown_label not in profile.get("dropdowns", {}).get("渠道", []):
+                raise ValueError("unknown_channel_label must be included in the channel dropdown")
+            for item in deduped:
+                if not item.get("渠道"):
+                    item["渠道"] = unknown_label
         normalize_profile_dropdown_values(deduped, profile)
     if is_ailin2 or is_shenyu_turkey or config.get("template_dropdowns"):
         normalize_ailin2_template_dropdown_values(deduped, target_headers)
@@ -1610,7 +1617,10 @@ def main():
         built = build_rows(sync, task, target_headers, bool(config.get("infer_channel_from_ad")))
         if not built[1] and not config.get("allow_empty", False):
             raise ValueError("Empty source output: inspect the CSV before writing")
-        if any(issue.get("type") in {"unrecognized_label", "platform_mismatch"} for issue in built[2]):
+        unknown_channel_allowed = bool(profile.get("unknown_channel_label"))
+        if any(issue.get("type") == "platform_mismatch" or
+               (issue.get("type") == "unrecognized_label" and not
+                (unknown_channel_allowed and issue.get("field") == "渠道")) for issue in built[2]):
             raise ValueError("Unrecognized labels/platform; inspect --dry-run and configure the recognition rules before writing")
     results = [write_sheet(sync, headers, spreadsheet_token, config, sheet_task) for sheet_task in config["sheets"]]
     try:
