@@ -286,7 +286,7 @@ def normalize_export_rows(raw_rows: list[dict[str, Any]], target_headers: list[s
             "素材类型": _material_type(campaign, ad),
             "新素材": "新素材" if "新素材" in campaign else "旧素材",
             "编号": (re.search(r"^(.*?(?:视频|图片)\d+)", ad)[1] if re.search(r"^(.*?(?:视频|图片)\d+)", ad) else ad[:17]),
-            "素材方向": _material_direction(ad),
+            "素材方向": _material_direction(ad) or campaign.split('_', 1)[0] or "未识别",
         }
         row = {}
         for header in target_headers:
