@@ -4,8 +4,8 @@
     "GP": {
       "primary_metric": "首日ROI",
       "payer_cost_headers": [
-        "单次付费人数费用",
-        "总付费人数成本"
+        "总付费人数成本",
+        "单次付费人数费用"
       ],
       "cpi_header": "CPI",
       "roi_green": {
@@ -29,8 +29,8 @@
     "IOS": {
       "primary_metric": "首日ROI",
       "payer_cost_headers": [
-        "单次付费人数费用",
-        "总付费人数成本"
+        "总付费人数成本",
+        "单次付费人数费用"
       ],
       "cpi_header": "CPI",
       "roi_green": {
