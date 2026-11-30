@@ -141,16 +141,41 @@ class WorkflowRegressions(unittest.TestCase):
             promotion.assert_not_called()
             deletion.assert_not_called()
 
-    def test_successful_promotion_preserves_existing_sheet_as_backup(self):
+    def test_successful_promotion_uses_separate_calls_and_keeps_backup(self):
         with patch.object(sync,'_api',return_value={'data':{}}) as request:
             sync.promote_sheet({},'token','staging','M11 GP(1101-1130)','old')
-        changes=request.call_args.kwargs['json']['requests']
-        self.assertEqual(len(changes),2)
-        previous=changes[0]['updateSheet']['properties']
+        calls=request.call_args_list
+        self.assertEqual(len(calls),2)
+        changes=[c.kwargs['json']['requests'] for c in calls]
+        self.assertTrue(all(len(batch)==1 for batch in changes))
+        previous=changes[0][0]['updateSheet']['properties']
         self.assertEqual(previous['sheetId'],'old')
         self.assertTrue(previous['title'].startswith('备份-'))
-        self.assertEqual(changes[1]['updateSheet']['properties'],{'sheetId':'staging','title':'M11 GP(1101-1130)'})
-        self.assertFalse(any('deleteSheet' in change for change in changes))
+        self.assertEqual(changes[1][0]['updateSheet']['properties'],{'sheetId':'staging','title':'M11 GP(1101-1130)'})
+        self.assertFalse(any('deleteSheet' in change for batch in changes for change in batch))
+
+    def test_promotion_failure_restores_previous_title_in_third_call(self):
+        failure=ValueError('sheetTitle already exists')
+        with patch.object(sync,'_api',side_effect=[{},failure,{}]) as request:
+            with self.assertRaisesRegex(RuntimeError,'previous title restored') as raised:
+                sync.promote_sheet({},'token','staging','Monthly','old')
+        self.assertIs(raised.exception.__cause__,failure)
+        props=[c.kwargs['json']['requests'][0]['updateSheet']['properties'] for c in request.call_args_list]
+        self.assertEqual([p['sheetId'] for p in props],['old','staging','old'])
+        self.assertEqual(props[-1],{'sheetId':'old','title':'Monthly'})
+
+    def test_promotion_and_restore_failure_are_reported_without_deletion(self):
+        with patch.object(sync,'_api',side_effect=[{},ValueError('promote error'),ValueError('restore error')]) as request:
+            with self.assertRaisesRegex(RuntimeError,'Restore failure: ValueError: restore error'):
+                sync.promote_sheet({},'token','staging','Monthly','old')
+        self.assertEqual(request.call_count,3)
+        self.assertTrue(all('deleteSheet' not in c.kwargs['json']['requests'][0] for c in request.call_args_list))
+
+    def test_new_sheet_promotion_needs_only_one_call(self):
+        with patch.object(sync,'_api',return_value={}) as request:
+            sync.promote_sheet({},'token','staging','Monthly')
+        self.assertEqual(request.call_count,1)
+        self.assertEqual(request.call_args.kwargs['json']['requests'][0]['updateSheet']['properties'],{'sheetId':'staging','title':'Monthly'})
 
     def test_cli_dry_run_does_not_require_credentials(self):
         with tempfile.TemporaryDirectory() as d:

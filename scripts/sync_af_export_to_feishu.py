@@ -375,11 +375,34 @@ def ensure_column_capacity(headers, token, sid, needed):
 
 
 def promote_sheet(headers, token, sid, title, old_id=None):
-    changes = []
+    """Rename sequentially: Feishu checks all titles against one batch snapshot."""
+    if old_id == sid:
+        raise ValueError('Staging and previous sheet must be different')
+    path = f'/open-apis/sheets/v2/spreadsheets/{token}/sheets_batch_update'
+
+    def rename(sheet_id, new_title):
+        return _api('POST', path, headers=headers, json={'requests': [
+            {'updateSheet': {'properties': {'sheetId': sheet_id, 'title': new_title}}}
+        ]})
+
     if old_id:
-        changes.append({'updateSheet': {'properties': {'sheetId': old_id, 'title': '备份-'+uuid.uuid4().hex[:8]+'-'+title}}})
-    changes.append({'updateSheet': {'properties': {'sheetId': sid, 'title': title}}})
-    return _api('POST', f'/open-apis/sheets/v2/spreadsheets/{token}/sheets_batch_update', headers=headers, json={'requests': changes})
+        rename(old_id, '备份-'+uuid.uuid4().hex[:8]+'-'+title)
+    try:
+        return rename(sid, title)
+    except Exception as promotion_error:
+        if not old_id:
+            raise
+        try:
+            rename(old_id, title)
+        except Exception as restore_error:
+            raise RuntimeError(
+                f'Sheet promotion failed and previous title could not be restored; '
+                f'previous sheet {old_id} remains as backup, staging sheet {sid} is retained. '
+                f'Restore failure: {type(restore_error).__name__}: {restore_error}'
+            ) from promotion_error
+        raise RuntimeError(
+            'Sheet promotion failed; previous title restored and staging sheet retained.'
+        ) from promotion_error
 
 
 def verify_rows(headers, token, sid, target_headers, expected):
