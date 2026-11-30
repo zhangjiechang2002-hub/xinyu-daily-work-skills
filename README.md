@@ -1,37 +1,67 @@
-# AF Feishu Weekly Game Skill
+# 新宇的日常工作 Skills
 
-A reusable Codex skill for turning AppsFlyer CSV exports into project-specific Feishu weekly/monthly performance sheets.
+将 AppsFlyer 素材 CSV 填入飞书周/月模板，自动识别素材标签、标色、计算素材方向表现，并刷新 GP/iOS 历史优秀汇总。
 
-## Install
+仓库已包含飞书适配模块，不再依赖原作者电脑上的私有脚本。仅需 Python 3.9+、requests，以及使用者自己的飞书凭据和独立项目配置。
 
-Copy this folder to:
+## 安装与首次配置
 
-```text
-~/.codex/skills/af-feishu-weekly-game
+1. 下载仓库，将文件夹放到 `~/.codex/skills/af-feishu-weekly-game`，或在下载目录直接运行。
+2. 运行 `python3 -m pip install -r requirements.txt`（Windows可使用 `python`）。
+3. 复制 `profiles/new-project.example.json` 为本地项目配置，填写项目名、目标飞书、模板ID、GP/iOS考核线、汇总规则。`shared_workspace: "bundled"` 使用仓库自带模块。
+4. 阅读 [首次项目问询](references/project-onboarding.md)，向使用者确认配置；离线预览和小样本验收后，将私有配置的 `validated` 设为 `true`。
+5. 凭据仅设置在环境变量 `FEISHU_APP_ID` / `FEISHU_APP_SECRET`；不要提交到仓库。
+
+新项目不自动继承爱琳2标准。既有颜色规则可在 [识别与颜色说明](references/recognition-and-colors.md) 和 `assets/ailin2-quality-preset.json` 查看，明确选用后复制到自己的项目配置。真实飞书地址和原始业务数据不公开。
+
+## 模板
+
+- 已有飞书模板：配置 `template_sheet_id`，或 `template_source: "first_sheet"`。
+- 没有模板：将 `assets/template.csv` 导入飞书，参考 `assets/template.schema.json` 的格式与下拉选项。它是通用重建模板，实际列宽以用户飞书模板为准。
+
+## 执行
+
+任务JSON示例（文件路径相对任务JSON所在目录）：
+
+```json
+{
+  "game_prefix": "YOUR_PROJECT",
+  "project_profile": "../profiles/your-project.json",
+  "report_type": "monthly",
+  "overwrite": true,
+  "sheets": [{
+    "title": "M11 GP(1101-1130)",
+    "platform": "GP",
+    "files": [{"path": "../inputs/gp.csv"}]
+  }]
+}
 ```
 
-Install Python dependencies:
+先在本地检查，不需要飞书凭据：
 
-```powershell
-python -m pip install -r requirements.txt
+```sh
+python3 scripts/run_weekly_game_report.py --config tasks/report.json --dry-run
 ```
 
-The runtime also needs the local Feishu adapter `sync_af_export_to_feishu.py` and its dependencies. Point each private project profile at that adapter's folder with `shared_workspace`.
+确认后写入：
 
-## Project profiles
-
-Do not commit real credentials or private destinations. Copy `profiles/new-project.example.json` to a private location, complete the onboarding questions, and reference that profile from the task config.
-
-Every new project is intentionally blocked until it has an independent profile. Once validated, that profile becomes the project's default analysis template.
-
-## Credentials
-
-Set these only in the local environment:
-
-```powershell
-$env:FEISHU_APP_ID="your-app-id"
-$env:FEISHU_APP_SECRET="your-app-secret"
+```sh
+python3 scripts/run_weekly_game_report.py --config tasks/report.json
 ```
 
-Run secret scanning before publishing the repository.
+单独检查或刷新历史汇总（`--dry-run` 会读取飞书，但不写入）：
 
+```sh
+python3 scripts/refresh_historical_excellent.py --config tasks/report.json --dry-run
+python3 scripts/refresh_historical_excellent.py --config tasks/report.json
+```
+
+每次配置为触发源的周/月更新后，主程序会调用仓库内汇总脚本，刷新双端汇总。失败会返回错误；已成功写入的源表不会被回滚。旧表保留为备份；失败的待核验表可人工检查后清理。
+
+## 验证
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+自动测试覆盖离线输入与模拟接口；真实飞书权限、复制模板后的样式和下拉展示，仍需使用者在自己的工作簿做小样本验收。项目首次接入后，日常只需提供CSV和周期。

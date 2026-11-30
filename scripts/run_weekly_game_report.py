@@ -1,3 +1,4 @@
+from __future__ import annotations
 import argparse
 import json
 import math
@@ -5,6 +6,7 @@ import re
 import subprocess
 import sys
 import time
+import uuid
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
@@ -100,7 +102,8 @@ INTEGER_HEADERS = {"付费人数", "总付费人数", "总付费次数", "D0付�
 
 
 def load_sync_module(workspace: Path):
-    sys.path.insert(0, str(workspace))
+    if (workspace / "sync_af_export_to_feishu.py").is_file():
+        sys.path.insert(0, str(workspace))
     import sync_af_export_to_feishu as sync  # type: ignore
 
     for name in ("query_sheets", "read_sheet_values", "update_values", "set_styles"):
@@ -292,6 +295,7 @@ def safe_div(numerator: float | None, denominator: float | None) -> float | None
 def inferred_roi_from_cost(rows: list[dict[str, Any]], roi_field: str) -> float | None:
     numerator = 0.0
     denominator = 0.0
+    observed = False
     for row in rows:
         cost = as_num(row.get("cost"))
         if cost is None or cost <= 0:
@@ -299,8 +303,9 @@ def inferred_roi_from_cost(rows: list[dict[str, Any]], roi_field: str) -> float 
         denominator += cost
         value = as_num(row.get(roi_field))
         if value is not None:
+            observed = True
             numerator += cost * value
-    return numerator / denominator if denominator else None
+    return numerator / denominator if denominator and observed else None
 
 
 def ratio_from_sums(rows: list[dict[str, Any]], numerator_field: str, denominator_field: str = "cost") -> float | None:
@@ -392,7 +397,9 @@ def resolve_template_sheet_id(sync, headers: dict[str, str], spreadsheet_token: 
             raise RuntimeError("No sheets found in destination spreadsheet.")
         first = min(sheets, key=lambda item: int(item.get("index", 0)))
         return str(first["sheet_id"])
-    return str(config.get("template_sheet_id", "2f8lOw"))
+    if not config.get("template_sheet_id"):
+        raise ValueError("Configure template_sheet_id or template_source=first_sheet")
+    return str(config["template_sheet_id"])
 
 
 def clear_template_data(sync, headers: dict[str, str], spreadsheet_token: str, sheet_id: str, end_row: int):
@@ -400,7 +407,11 @@ def clear_template_data(sync, headers: dict[str, str], spreadsheet_token: str, s
 
 
 def normalize_file(sync, file_task: dict[str, str], target_headers: list[str], infer_channel_from_ad: bool = False, expected_platform: str | None = None):
-    raw_rows = sync.load_export(Path(file_task["path"]))
+    original_raw_rows = sync.load_export(Path(file_task["path"]))
+    raw_rows = [row for row in original_raw_rows if any(str(value or "").strip() for value in row.values())]
+    blank_issues = [{"row": i, "type": "blank_row", "reason": "fully blank"}
+                    for i, row in enumerate(original_raw_rows, 2)
+                    if not any(str(value or "").strip() for value in row.values())]
     for raw_row in raw_rows:
         if raw_row.get("后续ROI") in (None, "") and raw_row.get("累计付费roi") not in (None, ""):
             raw_row["后续ROI"] = raw_row["累计付费roi"]
@@ -425,6 +436,7 @@ def normalize_file(sync, file_task: dict[str, str], target_headers: list[str], i
         if raw_row.get("3日留存") in (None, "") and raw_row.get("Retention rate 3 days on-period appsflyer") not in (None, ""):
             raw_row["3日留存"] = raw_row["Retention rate 3 days on-period appsflyer"]
     normalized_rows, issues, input_mapping = sync.normalize_export_rows(raw_rows, target_headers)
+    issues.extend(blank_issues)
     for raw_row, row in zip(raw_rows, normalized_rows):
         if row.get("后续ROI") in (None, "") and raw_row.get("累计付费roi") not in (None, ""):
             row["后续ROI"] = raw_row["累计付费roi"]
@@ -486,7 +498,7 @@ def normalize_file(sync, file_task: dict[str, str], target_headers: list[str], i
         for row in normalized_rows:
             row["渠道"] = forced_channel
             row["模式"] = "VO" if forced_channel.lower() in {"tt", "tiktok"} else sync.mode_from_ad(str(row.get("Ad") or ""), forced_channel)
-    return raw_rows, normalized_rows, issues, input_mapping
+    return original_raw_rows, normalized_rows, issues, input_mapping
 
 
 def cost_sort_key(item: dict[str, Any]) -> float:
@@ -610,11 +622,11 @@ def score_direction(item: dict[str, Any], cpi_threshold: float | None, max_cost:
     payers = item["payers"]
     roi_limits = (rules or {}).get("roi_green", {})
     roi_score = sum(min(value / limit, 2.0) * weight for value, limit, weight in (
-        (d0, roi_limits.get("首日ROI", 0.07), 32),
-        (d3, roi_limits.get("3日ROI", 0.17), 10),
-        (d7, roi_limits.get("7日ROI", 0.35), 8),
+        (d0, roi_limits.get("首日ROI", None if rules is not None else 0.07), 32),
+        (d3, roi_limits.get("3日ROI", None if rules is not None else 0.17), 10),
+        (d7, roi_limits.get("7日ROI", None if rules is not None else 0.35), 8),
     ) if limit)
-    payer_limit = (rules or {}).get("payer_cost_green_below", 30)
+    payer_limit = (rules or {}).get("payer_cost_green_below", None if rules is not None else 30)
     payer_score = 0 if payer_cost is None or not payer_limit else min(payer_limit / max(payer_cost, 0.01), 2.0) * 18
     cpi_score = 0 if cpi is None or not cpi_threshold else min(cpi_threshold / max(cpi, 0.01), 2.0) * 12
     spend_share = spend / max_cost if max_cost else 0
@@ -630,9 +642,9 @@ def recommendation(item: dict[str, Any], cpi_threshold: float | None, max_cost: 
     spend = item["cost"]
     payers = item["payers"]
     roi_limits = (rules or {}).get("roi_green", {})
-    d0_limit = roi_limits.get("首日ROI", 0.07)
-    d3_limit = roi_limits.get("3日ROI", 0.17)
-    payer_limit = (rules or {}).get("payer_cost_green_below", 30)
+    d0_limit = roi_limits.get("首日ROI", None if rules is not None else 0.07)
+    d3_limit = roi_limits.get("3日ROI", None if rules is not None else 0.17)
+    payer_limit = (rules or {}).get("payer_cost_green_below", None if rules is not None else 30)
     roi_good = d0 is not None and d0_limit is not None and d0 > d0_limit
     payer_good = payer_cost is not None and payer_limit is not None and payer_cost < payer_limit
     cpi_good = cpi is not None and cpi_threshold is not None and cpi < cpi_threshold
@@ -1401,18 +1413,21 @@ def write_sheet(sync, headers, spreadsheet_token: str, config: dict[str, Any], s
     profile = config.get("_project_profile")
     if profile:
         validate_active_quality(profile, sheet_task["platform"])
-    is_ailin2 = "AILIN2" in str(config.get("game_prefix") or config.get("game") or "").upper()
+    is_ailin2 = not profile and "AILIN2" in str(config.get("game_prefix") or config.get("game") or "").upper()
     game_text = str(config.get("game_prefix") or config.get("game") or "").upper()
-    is_shenyu_turkey = ("SHENYU" in game_text and "TURKEY" in game_text) or "神域-土耳其" in game_text or "神域土耳其" in game_text
+    is_shenyu_turkey = not profile and (("SHENYU" in game_text and "TURKEY" in game_text) or "神域-土耳其" in game_text or "神域土耳其" in game_text)
     existing = {sheet.get("title"): sheet["sheet_id"] for sheet in query_sheets_with_retry(sync, headers, spreadsheet_token)}
-    if sheet_task["title"] in existing and config.get("overwrite", True):
-        delete_sheet(sync, headers, spreadsheet_token, existing[sheet_task["title"]])
-        time.sleep(1)
+    if sheet_task["title"] in existing and not config.get("overwrite", True):
+        raise ValueError("Target already exists and overwrite is disabled")
     template_sheet_id = resolve_template_sheet_id(sync, headers, spreadsheet_token, config)
-    sheet_id = copy_sheet(sync, headers, spreadsheet_token, template_sheet_id, sheet_task["title"])
+    if existing.get(sheet_task["title"]) == template_sheet_id:
+        raise ValueError("Refuse to overwrite the source template")
+    stage_title = "待核验-" + uuid.uuid4().hex[:10]
+    sheet_id = copy_sheet(sync, headers, spreadsheet_token, template_sheet_id, stage_title)
     time.sleep(1)
     clear_to_row = int(config.get("clear_to_row", 900))
     ensure_sheet_row_capacity(headers, spreadsheet_token, sheet_id, clear_to_row)
+    sync.ensure_column_capacity(headers, spreadsheet_token, sheet_id, 52)
     clear_template_data(sync, headers, spreadsheet_token, sheet_id, clear_to_row)
 
     sheet_values = sync.read_sheet_values(headers, spreadsheet_token, sheet_id, end_row=20)
@@ -1445,6 +1460,8 @@ def write_sheet(sync, headers, spreadsheet_token: str, config: dict[str, Any], s
         normalize_ailin2_channel_mode(sync, deduped)
     if config.get("freshness_from_ad_date"):
         apply_freshness_by_ad_date(deduped, sheet_task)
+    ensure_sheet_row_capacity(headers, spreadsheet_token, sheet_id, len(deduped) + 3)
+    sync.ensure_column_capacity(headers, spreadsheet_token, sheet_id, len(target_headers) + 14)
     row_pairs = [(sync.DATA_START_ROW + index, sync.build_sheet_row(sync.DATA_START_ROW + index, item, target_headers)) for index, item in enumerate(deduped)]
     sync.write_rows(headers, spreadsheet_token, sheet_id, row_pairs)
     if is_ailin2:
@@ -1476,9 +1493,11 @@ def write_sheet(sync, headers, spreadsheet_token: str, config: dict[str, Any], s
             sheet_id,
             sync.DATA_START_ROW + len(deduped) - 1,
         )
-    if is_ailin2 or is_shenyu_turkey or config.get("template_dropdowns"):
+    if profile or is_ailin2 or is_shenyu_turkey or config.get("template_dropdowns"):
         apply_ailin2_template_data_format(sync, headers, spreadsheet_token, sheet_id, target_headers, sync.DATA_START_ROW + len(deduped) - 1)
-    if is_ailin2 or is_shenyu_turkey or config.get("template_dropdowns"):
+    if profile:
+        apply_profile_dropdowns(sync, headers, spreadsheet_token, sheet_id, target_headers, sync.DATA_START_ROW + len(deduped) - 1, profile)
+    elif is_ailin2 or is_shenyu_turkey or config.get("template_dropdowns"):
         apply_ailin2_template_dropdown_validation(sync, headers, spreadsheet_token, sheet_id, target_headers, sync.DATA_START_ROW + len(deduped) - 1)
     elif profile:
         apply_profile_dropdowns(sync, headers, spreadsheet_token, sheet_id, target_headers, sync.DATA_START_ROW + len(deduped) - 1, profile)
@@ -1516,7 +1535,8 @@ def write_sheet(sync, headers, spreadsheet_token: str, config: dict[str, Any], s
         sheet_id,
         max(sync.DATA_START_ROW + len(deduped) - 1, visual["analysis_end_row"]),
     )
-    verify = verify_cost_desc(sync, headers, spreadsheet_token, sheet_id, len(deduped))
+    verify = sync.verify_rows(headers, spreadsheet_token, sheet_id, target_headers, deduped)
+    sync.promote_sheet(headers, spreadsheet_token, sheet_id, sheet_task["title"], existing.get(sheet_task["title"]))
     return {
         "title": sheet_task["title"],
         "sheet_id": sheet_id,
@@ -1538,6 +1558,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--workspace", type=Path)
+    parser.add_argument("--dry-run", action="store_true", help="Offline preview; no Feishu credentials or writes")
     args = parser.parse_args()
 
     config = json.loads(args.config.read_text(encoding="utf-8"))
@@ -1548,6 +1569,25 @@ def main():
     config = apply_destination_defaults(apply_profile(config, profile))
     workspace = args.workspace or Path((profile or {}).get("shared_workspace") or Path.cwd())
     sync = load_sync_module(workspace)
+    sync.FIELD_MAP.update(profile.get("field_aliases", {}))
+    for task in config["sheets"]:
+        task["platform"] = task["platform"].upper()
+        validate_active_quality(profile, task["platform"])
+        for file_task in task["files"]:
+            source = Path(file_task["path"])
+            if not source.is_absolute():
+                file_task["path"] = str((args.config.parent / source).resolve())
+    if args.dry_run:
+        schema = json.loads((Path(__file__).parents[1]/"assets/template.schema.json").read_text(encoding="utf-8"))
+        target_headers = config.get("preview_headers", schema["headers"])
+        preview = []
+        for task in config["sheets"]:
+            built = build_rows(sync, task, target_headers, bool(config.get("infer_channel_from_ad")))
+            preview.append({"title": task["title"], "input_rows": built[0], "written_rows": len(built[1]), "rows": built[1], "issues": built[2], "zero_cost_drops": built[4], "duplicate_drops": built[5]})
+        print(json.dumps({"dry_run": True, "results": preview}, ensure_ascii=False, indent=2))
+        return
+    if profile.get("validated") is not True:
+        raise ValueError("Confirm the independent project configuration and acceptance sample, then set validated=true before writing")
     headers = sync.token_headers()
     spreadsheet_token = resolve_destination(sync, headers, config)
     destination_sheets = {
@@ -1558,6 +1598,20 @@ def main():
         raise RuntimeError(
             f"Template sheet {template_sheet_id} is not in the configured destination spreadsheet."
         )
+    template_values = sync.read_sheet_values(headers, spreadsheet_token, template_sheet_id, end_row=2)
+    target_headers = []
+    for header in template_values[1]:
+        if not header:
+            break
+        target_headers.append(str(header).strip())
+    if not {"Ad", "广告系列", "cost", "编号"}.issubset(target_headers):
+        raise ValueError("Template is missing required business headers")
+    for task in config["sheets"]:
+        built = build_rows(sync, task, target_headers, bool(config.get("infer_channel_from_ad")))
+        if not built[1] and not config.get("allow_empty", False):
+            raise ValueError("Empty source output: inspect the CSV before writing")
+        if any(issue.get("type") in {"unrecognized_label", "platform_mismatch"} for issue in built[2]):
+            raise ValueError("Unrecognized labels/platform; inspect --dry-run and configure the recognition rules before writing")
     results = [write_sheet(sync, headers, spreadsheet_token, config, sheet_task) for sheet_task in config["sheets"]]
     try:
         sync.sort_week_sheets(headers, spreadsheet_token)
@@ -1580,10 +1634,10 @@ def main():
                 eligible_source_written = True
                 break
         if eligible_source_written:
-            refresh_script = workspace / history["refresh_script"]
+            refresh_script = Path(__file__).parent / history["refresh_script"]
             if not refresh_script.is_file():
                 raise FileNotFoundError(f"Historical refresh script not found: {refresh_script}")
-            result = subprocess.run([sys.executable, str(refresh_script)], cwd=workspace, capture_output=True, text=True)
+            result = subprocess.run([sys.executable, str(refresh_script), "--config", str(args.config.resolve())], capture_output=True, text=True)
             log["historical_refresh"] = {"completed": result.returncode == 0, "details": result.stdout[-4000:], "error": result.stderr[-2000:]}
     output_log = Path(config.get("output_log", f"weekly_game_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"))
     output_log.write_text(json.dumps(log, ensure_ascii=False, indent=2), encoding="utf-8")

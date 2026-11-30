@@ -25,7 +25,7 @@ This gate is required once for every new project. After validation, the project 
 
 ## Shared workflow
 
-1. Load the project's validated profile and the target Feishu template.
+1. Run `--dry-run` to inspect normalized fields and exceptions locally before any external write. Require `validated: true` in the independent private profile for live writes. Load the project's validated profile and the target Feishu template.
 2. Read headers and dropdown validations dynamically; do not assume old column letters.
 3. Normalize AF fields, filter numeric zero-spend rows, remove fully blank rows, and deduplicate by the configured business key.
 4. Aggregate only when the project's rules require it. Recompute costs and ratios from summed numerators and denominators; never average ROI, CPI, CTR, CVR, or payer cost directly.
@@ -33,11 +33,11 @@ This gate is required once for every new project. After validation, the project 
 6. Apply metric-cell and code-column colors from the active platform rules, respecting configured priority.
 7. Build material-direction analysis only when `analysis_enabled` is true and the profile supplies compatible ROI and cost meanings.
 8. Refresh designer or historical excellent summaries only when that project explicitly configures the workflow. A project may configure weekly writes, monthly writes, or both as triggers and source sheet types; a one-platform source update may still require rebuilding both GP and iOS summaries.
-9. Read the written sheet back and verify row count, business keys, spend total, spend order, formats, validation, and summary refresh status.
+9. Write to a staging sheet, then read it back and verify row count, business keys, spend total, spend order, formats, validation, and summary refresh status. Promote only verified sheets; preserve previous sheets as renamed backups. Never delete the source template.
 
 ## Runtime
 
-Use `scripts/run_weekly_game_report.py` with a task JSON that names the project and its profile. The runner expects a workspace module named `sync_af_export_to_feishu.py`; provide its folder through `--workspace` or `shared_workspace` in the private project profile.
+Use `scripts/run_weekly_game_report.py` with a task JSON that names the project and its profile. Use the bundled `scripts/sync_af_export_to_feishu.py` adapter by default (`shared_workspace: "bundled"`). No private machine module is required. Set field aliases in the project profile. Read [recognition and color rules](references/recognition-and-colors.md) for naming precedence, metrics, and summary semantics. Use `assets/template.csv` and `assets/template.schema.json` when a user needs a new template; prefer copying their existing live template when present. `assets/ailin2-quality-preset.json` preserves destination-free existing assessment examples and must not be auto-applied to a new project.
 
 ```powershell
 $env:FEISHU_APP_ID="..."

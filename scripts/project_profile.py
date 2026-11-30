@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -80,10 +81,10 @@ def validate_profile(profile: dict[str, Any]) -> None:
         if not isinstance(rules.get("payer_cost_headers", ["单次付费人数费用", "总付费人数成本"]), list):
             raise ValueError(f"{key}: {platform} payer_cost_headers must be a list")
         for field, value in {**roi, **{name: rules[name] for name in REQUIRED_QUALITY_FIELDS[1:]}}.items():
-            if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0):
+            if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0):
                 raise ValueError(f"{key}: invalid {platform} threshold for {field}")
         for field, value in (roi_blue or {}).items():
-            if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0):
+            if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0):
                 raise ValueError(f"{key}: invalid {platform} blue threshold for {field}")
     historical = profile.get("excellent", {}).get("historical")
     if historical is not None:
@@ -106,7 +107,7 @@ def validate_profile(profile: dict[str, Any]) -> None:
 
 def validate_active_quality(profile: dict[str, Any], platform: str) -> None:
     rules = profile["quality"][platform]
-    values = [*rules["roi_green"].values(), *(rules[name] for name in REQUIRED_QUALITY_FIELDS[1:])]
+    values = [*rules["roi_green"].values(), *rules.get("roi_blue", {}).values(), *(rules[name] for name in REQUIRED_QUALITY_FIELDS[1:])]
     if all(value is None for value in values):
         raise ValueError(f"{profile['project_key']}: no quality thresholds configured for {platform}")
 
@@ -131,8 +132,9 @@ def code_color(row: dict[str, Any], rules: dict[str, Any]) -> str | None:
         if value in (None, ""):
             return None
         try:
-            return float(str(value).replace(",", "").replace("%", "")) / (100 if "%" in str(value) else 1)
-        except ValueError:
+            parsed = float(str(value).replace(",", "").replace("%", "")) / (100 if "%" in str(value) else 1)
+            return parsed if math.isfinite(parsed) else None
+        except (ValueError, TypeError):
             return None
 
     roi = rules["roi_green"]

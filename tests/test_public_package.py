@@ -25,6 +25,7 @@ class PublicPackageTests(unittest.TestCase):
         profile["aliases"] = ["Demo Game"]
         profile["shared_workspace"] = "C:/private/feishu-adapter"
         profile["destination"] = {"wiki_token": "private-token", "template_sheet_id": "template-id"}
+        profile["excellent"] = {}
         profile["quality"]["GP"]["roi_green"]["首日ROI"] = 0.1
         validate_profile(profile)
         validate_active_quality(profile, "GP")

@@ -8,7 +8,7 @@ Ask the user for the following information before creating a profile or writing 
 - GP, iOS, or both.
 - Feishu wiki or spreadsheet destination.
 - Template sheet name/ID and whether the first sheet is always the template.
-- Project workspace containing the Feishu adapter module.
+- Use the bundled Feishu adapter; configure a custom workspace only if explicitly required.
 
 ## Input and field meanings
 

@@ -1,0 +1,55 @@
+{
+  "description": "爱琳2既有阈值示例，仅供明确选用；新项目必须单独确认，不能自动继承。",
+  "quality": {
+    "GP": {
+      "primary_metric": "首日ROI",
+      "payer_cost_headers": [
+        "单次付费人数费用",
+        "总付费人数成本"
+      ],
+      "cpi_header": "CPI",
+      "roi_green": {
+        "首日ROI": 0.09,
+        "3日ROI": 0.28,
+        "7日ROI": 0.48,
+        "14日ROI": 0.73,
+        "后续ROI": 1.45
+      },
+      "payer_cost_green_below": 30,
+      "payer_cost_code_below": 30,
+      "cpi_green_below": null,
+      "cpi_code_below": 3,
+      "roi_blue": {
+        "3日ROI": 0.28,
+        "7日ROI": 0.48,
+        "14日ROI": 0.73,
+        "后续ROI": 1.45
+      }
+    },
+    "IOS": {
+      "primary_metric": "首日ROI",
+      "payer_cost_headers": [
+        "单次付费人数费用",
+        "总付费人数成本"
+      ],
+      "cpi_header": "CPI",
+      "roi_green": {
+        "首日ROI": 0.09,
+        "3日ROI": 0.28,
+        "7日ROI": 0.48,
+        "14日ROI": 0.73,
+        "后续ROI": 1.45
+      },
+      "payer_cost_green_below": 60,
+      "payer_cost_code_below": 60,
+      "cpi_green_below": 10,
+      "cpi_code_below": 10,
+      "roi_blue": {
+        "3日ROI": 0.28,
+        "7日ROI": 0.48,
+        "14日ROI": 0.73,
+        "后续ROI": 1.45
+      }
+    }
+  }
+}
